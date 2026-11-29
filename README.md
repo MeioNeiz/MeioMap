@@ -2,7 +2,7 @@
 
 Hover a zone on the world map: its level range and the fishing, herb and ore skill it needs.
 
-For WoW Forever.
+For WoW Forever. Each part has its own switch.
 
 ![Duskwood's map with the mouse on The Darkened Bank: before, only the area name; with Meio
 Map, "Levels 18-30" and "Fishing 150" under it](docs/before-after.png)
@@ -29,8 +29,8 @@ Herbs 50-125, Ore 1-155", coloured for your skill](docs/gather.png)
   and clears when you arrive (drag to move, right-click clears)
 - A search box on the map's top bar finds a zone, dungeon or flight master
 
-Settings: Esc > Options > AddOns > MeioMap, or `/meiomap`. Hovering a cave or city
-district shows the zone it sits in.
+Settings: Esc > Options > AddOns > MeioMap, or `/meiomap`. New extras start off.
+Hovering a cave or city district shows the zone it sits in.
 
 - `/meiomap levels on|off`: level ranges
 - `/meiomap fishing on|off`: fishing skill
