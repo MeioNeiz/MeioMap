@@ -50,7 +50,8 @@ full colour) and say on GitHub if anything looks wrong.
 Also new and off for now: `/meiomap dungeons on` shows Blizzard's map of the dungeon you
 are in when you press M, turned to your level, with its bosses and a tick for each kill
 (`/meiomap dungeon <name>` opens any dungeon); `/meiomap entrances on` marks dungeon and
-raid entrances on zone and continent maps.
+raid entrances on zone and continent maps. `/meiomap smooth on` makes the mouse wheel zoom
+the world map in small, eased steps, keeping the spot under the mouse in place.
 
 ## Install
 

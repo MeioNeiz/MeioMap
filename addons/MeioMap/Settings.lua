@@ -49,6 +49,7 @@ local function Register()
     Checkbox("search")
     Header(layout, "Map", "The world map itself.")
     Checkbox("zoom")
+    Checkbox("smooth")
     Checkbox("coords")
     Settings.RegisterAddOnCategory(category)
 end

@@ -15,6 +15,7 @@ local MUTED = "|cff999999"
 local AHEAD = math.rad(15)
 
 local frame, driver
+local arrivals = {}
 
 local function Readable(v) return v ~= nil and canaccess(v) end
 
@@ -124,15 +125,22 @@ local function Tracked()
         and C_SuperTrack.IsSuperTrackingUserWaypoint()
 end
 
--- our own title when the waypoint is still the one we set, else its zone and coords
-function ns.WaypointTitle(point)
+-- what we saved when we set it, while the waypoint is still that one
+local function Ours(point)
     local w = ns.db and ns.db.waypoint
     local x, y = point.position.x, point.position.y
-    if type(w) == "table" and w.map == point.uiMapID and w.title
+    if type(w) == "table" and w.map == point.uiMapID
         and math.abs(w.x - x) < 1e-4 and math.abs(w.y - y) < 1e-4 then
-        return w.title
+        return w
     end
-    return ("%s %.1f, %.1f"):format(MapName(point.uiMapID), x * 100, y * 100)
+end
+
+-- our own title when the waypoint is still the one we set, else its zone and coords
+function ns.WaypointTitle(point)
+    local w = Ours(point)
+    if w and w.title then return w.title end
+    return ("%s %.1f, %.1f"):format(MapName(point.uiMapID), point.position.x * 100,
+        point.position.y * 100)
 end
 
 -- Blizzard's own marker drawing on screen
@@ -144,14 +152,18 @@ end
 --------------------------------------------------
 -- The one waypoint call
 --------------------------------------------------
--- x, y 0-1 on uiMapID; false when that map can't hold a waypoint (continents, instances)
-function ns.SetWaypoint(mapID, x, y, title)
+-- x, y 0-1 on uiMapID, arrive: yards that count as there (default 10); false when that map
+-- can't hold a waypoint (continents, instances)
+function ns.SetWaypoint(mapID, x, y, title, arrive)
     if not (mapID and x and y and C_Map.SetUserWaypoint and UiMapPoint
         and C_Map.CanSetUserWaypointOnMap) then
         return false
     end
     if not C_Map.CanSetUserWaypointOnMap(mapID) then return false end
-    if ns.db then ns.db.waypoint = { map = mapID, x = x, y = y, title = title } end
+    if type(arrive) ~= "number" or arrive <= 0 then arrive = nil end
+    if ns.db then
+        ns.db.waypoint = { map = mapID, x = x, y = y, title = title, arrive = arrive }
+    end
     C_Map.SetUserWaypoint(UiMapPoint.CreateFromCoordinates(mapID, x, y))
     if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
         C_SuperTrack.SetSuperTrackedUserWaypoint(true)
@@ -169,12 +181,26 @@ function ns.ClearWaypoint()
     ns.RefreshArrow()
 end
 
--- MeioMapAPI is made in Dungeon.lua. Forever's user waypoint at x, y (0-1) on a zone map, supertracked, with MeioMap's arrow
--- showing title; false when the map can't hold one
-MeioMapAPI.SetWaypoint = function(uiMapID, x, y, title)
-    return ns.SetWaypoint(uiMapID, x, y, title)
+-- MeioMapAPI is made in Dungeon.lua. Forever's user waypoint at x, y (0-1) on a zone map,
+-- supertracked, with MeioMap's arrow showing title; arrive: yards that count as there
+-- (default 10). false when the map can't hold one
+MeioMapAPI.SetWaypoint = function(uiMapID, x, y, title, arrive)
+    return ns.SetWaypoint(uiMapID, x, y, title, arrive)
 end
 MeioMapAPI.ClearWaypoint = function() ns.ClearWaypoint() end
+-- uiMapID, x, y, title, yards (nil without a position, "far" on another continent); nothing
+-- without a waypoint
+MeioMapAPI.GetWaypoint = function()
+    local point = Point()
+    if not point then return end
+    return point.uiMapID, point.position.x, point.position.y, ns.WaypointTitle(point),
+        (Bearing(point))
+end
+-- fn(uiMapID, x, y, title) once the player reaches a supertracked waypoint, after it is
+-- cleared, so fn may set the next one. Runs with the arrow turned off too.
+MeioMapAPI.OnArrive = function(fn)
+    if type(fn) == "function" then arrivals[#arrivals + 1] = fn end
+end
 
 --------------------------------------------------
 -- Arrow
@@ -261,17 +287,33 @@ local function Speed(dist, now)
     return track.speed
 end
 
+-- a reader setting its next waypoint inside OnArrive runs Update again from here; that one
+-- waits for the next frame, so points all within reach go one a frame, not recursively
+local arriving
+
 local function Arrived(point)
     local title = ns.WaypointTitle(point)
+    local mapID, x, y = point.uiMapID, point.position.x, point.position.y
+    arriving = true
     ns.ClearWaypoint()
     if UIErrorsFrame then UIErrorsFrame:AddMessage("Arrived: " .. title, 1, 0.82, 0) end
+    for _, fn in ipairs(arrivals) do
+        local ok, err = pcall(fn, mapID, x, y, title)
+        if not ok then geterrorhandler()(err) end
+    end
+    arriving = false
 end
 
 local function Update()
     local point = Point()
     if not point then return ns.RefreshArrow() end
     local dist, turn = Bearing(point)
-    if not dist then
+    local w = Ours(point)
+    local reach = w and w.arrive or ARRIVE
+    if type(dist) == "number" and dist <= reach and not arriving then
+        return Arrived(point)
+    end
+    if not (dist and ns.db.arrow) then
         frame:Hide()
         return
     end
@@ -285,7 +327,6 @@ local function Update()
         Reset()
         return
     end
-    if dist <= ARRIVE then return Arrived(point) end
     local native = NativeShown()
     frame.arrow:SetShown(turn ~= nil and not native)
     if turn and not native then
@@ -308,7 +349,7 @@ end
 
 function ns.RefreshArrow()
     if not driver then return end
-    local on = ns.db and ns.db.arrow and Point() and Tracked()
+    local on = ns.db and (ns.db.arrow or #arrivals > 0) and Point() and Tracked()
     if on then
         if not driver:IsShown() then
             Reset()

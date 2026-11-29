@@ -1,5 +1,13 @@
 # Meio Map
 
+## 1.4.0
+
+- Try it (off for now): `/meiomap smooth on` makes the mouse wheel zoom the world map in
+  small, eased steps, and the spot under the mouse stays under it
+- For other addons: `MeioMapAPI.GetWaypoint()` returns the current waypoint, and
+  `MeioMapAPI.OnArrive(fn)` runs when the player reaches it; `SetWaypoint` takes how many
+  yards count as arrived
+
 ## 1.3.0
 
 - The zone line no longer covers the map's own title or another addon's fishing line under

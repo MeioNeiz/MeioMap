@@ -5,11 +5,11 @@
 -- Each map also keeps its zoom (Zoom.lua).
 local ADDON, ns = ...
 
--- reveal off until its tint seams are checked in game; dungeon maps and entrances until
--- seen in game
+-- reveal off until its tint seams are checked in game; dungeon maps, entrances and smooth
+-- zoom until seen in game (smooth zoom also needs a taintLog session)
 local DEFAULTS = { reveal = false, tint = true, explore = true, levels = true,
-    fishing = true, gather = true, zoom = true, dungeons = false, entrances = false,
-    arrow = true, search = true }
+    fishing = true, gather = true, zoom = true, smooth = false, dungeons = false,
+    entrances = false, arrow = true, search = true }
 local COORD_CVARS = { "worldMapShowPlayerCoords", "worldMapShowCursorCoords" }
 
 local db
@@ -73,6 +73,9 @@ ns.TOGGLES = {
     { key = "zoom", label = "Remember zoom",
       tip = "Each map keeps its zoom and position when you switch maps, close the map, "
           .. "reload or log out. Off: the map opens zoomed out, as the game does." },
+    { key = "smooth", label = "Smooth zoom",
+      tip = "The mouse wheel zooms the world map in small, eased steps, and the spot under "
+          .. "the mouse stays under it. Off: the game's few fixed steps." },
     { key = "coords", label = "Show coordinates",
       tip = "Your position and the cursor's in the map's bottom-left corner. The client's "
           .. "own option (Options > Gameplay > Interface), switched on together.",
@@ -348,6 +351,7 @@ local function DungeonCommand(name)
 end
 
 function ns.Refresh()
+    ns.RefreshZoom()
     ns.RefreshDungeon()
     ns.RefreshEntrances()
     ns.RefreshSearch()
@@ -418,6 +422,7 @@ f:SetScript("OnEvent", function(_, event, name)
             if not ns.CoordsOn() then ns.SetCoords(true) end
         end
         SetupMap()
+        ns.RefreshZoom()
         ns.RefreshDungeon()
         ns.RefreshSearch()
     end
