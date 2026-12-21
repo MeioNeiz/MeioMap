@@ -1,15 +1,17 @@
 -- World map extras the client lacks. Coordinates are the client's own (Options > Gameplay >
--- Interface > Map Coordinates, restyled by FlareUI): MeioMap only switches them on once and
--- mirrors the toggle. Zone levels on continent hover are the client's too; MeioMap adds the
+-- Interface > Map Coordinates, restyled by FlareUI): MeioMap only switches them on once, to
+-- tenths (whole numbers change only every 1% of the zone, lagging the arrow), and mirrors the
+-- toggles. Zone levels on continent hover are the client's too; MeioMap adds the
 -- fishing and gathering skill there, and level range too while hovering a zone's own map.
 -- Each map also keeps its zoom (Zoom.lua).
 local ADDON, ns = ...
 
 -- reveal off until its tint seams are checked in game; dungeon maps, entrances and smooth
--- zoom until seen in game (smooth zoom also needs a taintLog session)
+-- zoom until seen in game (smooth zoom also needs a taintLog session); position until
+-- UnitPosition is seen answering inside a dungeon
 local DEFAULTS = { reveal = false, tint = true, explore = true, levels = true,
     fishing = true, gather = true, zoom = true, smooth = false, dungeons = false,
-    entrances = false, arrow = true, search = true }
+    position = false, entrances = false, arrow = true, search = true }
 local COORD_CVARS = { "worldMapShowPlayerCoords", "worldMapShowCursorCoords" }
 
 local db
@@ -19,6 +21,19 @@ local function Say(msg) print("|cffb090ffMeioMap:|r " .. msg) end
 local function OnOff(v) return v and "|cff80ff80on|r" or "|cffff8080off|r" end
 local function Cmd(text) return "|cffffd100" .. text .. "|r" end
 ns.Say, ns.OnOff, ns.Cmd = Say, OnOff, Cmd
+
+-- Search key: lower case (Latin-1 accents and Cyrillic folded too), no spaces or ASCII
+-- punctuation. Other UTF-8 bytes stay, so ruRU, koKR and zh names still match.
+function ns.SearchKey(s)
+    s = (s or ""):lower()
+    s = s:gsub("\195([\128-\158])", function(c)
+        if c ~= "\151" then return "\195" .. string.char(c:byte() + 32) end
+    end)
+    s = s:gsub("\208([\144-\159])", function(c) return "\208" .. string.char(c:byte() + 32) end)
+    s = s:gsub("\208([\160-\175])", function(c) return "\209" .. string.char(c:byte() - 32) end)
+    s = s:gsub("\208\129", "\209\145")
+    return (s:gsub("[%s%p]", ""))
+end
 
 function ns.CoordsOn()
     for _, cvar in ipairs(COORD_CVARS) do
@@ -31,8 +46,17 @@ function ns.SetCoords(on)
     for _, cvar in ipairs(COORD_CVARS) do SetCVar(cvar, on and "1" or "0") end
 end
 
+local function SetTenths(on)
+    SetCVar("coordsByTenths", on and "1" or "0")
+end
+
+local function FadeDefault()
+    local get = C_CVar and C_CVar.GetCVarDefault or GetCVarDefault
+    return get ~= nil and get("mapFade") == "1"
+end
+
 -- Chat words, Settings labels and tooltips; Settings.lua builds its checkboxes from these.
--- coords lives in the client's CVars, the rest in MeioMapDB.
+-- Coordinate visibility and precision live in the client CVars.
 ns.TOGGLES = {
     { key = "reveal", label = "Show unexplored",
       tip = "Draws the parts of each zone map you have not explored yet, so the whole map "
@@ -58,6 +82,11 @@ ns.TOGGLES = {
           .. "on, with its bosses in kill order and a tick for each kill. Wheel zooms, "
           .. "drag moves. Any dungeon: the Dungeons menu on the map, or "
           .. "/meiomap dungeon <name>." },
+    { key = "position", label = "Your position",
+      tip = "Dungeon maps show an arrow where you are and a dot for each party member, "
+          .. "and turn to the level you walk onto. Classic dungeons and raids; "
+          .. "needs Dungeon maps. Your spot is shared with your group, so members with "
+          .. "MeioMap show up even where the game hides their position." },
     { key = "entrances", label = "Entrances",
       tip = "Zone and continent maps mark each dungeon and raid entrance; hover for its "
           .. "levels, coloured for yours. Click opens the dungeon's map (with Dungeon maps "
@@ -76,11 +105,25 @@ ns.TOGGLES = {
     { key = "smooth", label = "Smooth zoom",
       tip = "The mouse wheel zooms the world map in small, eased steps, and the spot under "
           .. "the mouse stays under it. Off: the game's few fixed steps." },
+    { key = "fade", label = "Fade while moving",
+      tip = "The world map turns see-through while you walk, so you can keep it open "
+          .. "and still see where you're going; full again when you stop or point at it. "
+          .. "The client's own option, which its Settings don't show.",
+      get = function() return GetCVarBool("mapFade") end,
+      set = function(on) SetCVar("mapFade", on and "1" or "0") end, default = FadeDefault() },
     { key = "coords", label = "Show coordinates",
-      tip = "Your position and the cursor's in the map's bottom-left corner. The client's "
-          .. "own option (Options > Gameplay > Interface), switched on together.",
+      tip = "Your position and the cursor's in the map's bottom-left corner. "
+          .. "The client's own options (Options > Gameplay > Interface), switched on together.",
       get = ns.CoordsOn, set = ns.SetCoords },
+    { key = "tenths", label = "Show tenths",
+      tip = "Show 42.7 instead of 43. Hiding coordinates keeps this preference.",
+      get = function() return GetCVarBool("coordsByTenths") end, set = SetTenths },
 }
+
+-- position, sharing and kill pins: part of the dungeon maps, so both must be on
+function ns.PositionOn()
+    return db ~= nil and db.dungeons == true and db.position == true
+end
 
 function ns.Get(t) if t.get then return t.get() end return db[t.key] end
 
@@ -382,6 +425,8 @@ SlashCmdList.MEIOMAP = function(msg)
         db.arrowPos = nil
         ns.PlaceArrow()
         ns.SetCoords(true)
+        SetTenths(true)
+        SetCVar("mapFade", FadeDefault() and "1" or "0")
         Say("settings back to defaults")
         ns.Refresh()
         return
@@ -420,6 +465,8 @@ f:SetScript("OnEvent", function(_, event, name)
         if not db.coordsSet then
             db.coordsSet = true
             if not ns.CoordsOn() then ns.SetCoords(true) end
+            -- first install only: an update must not change a returning player's readout
+            SetTenths(true)
         end
         SetupMap()
         ns.RefreshZoom()

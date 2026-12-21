@@ -37,7 +37,8 @@ Hovering a cave or city district shows the zone it sits in.
 - `/meiomap gather on|off`: herb and ore skill
 - `/meiomap explore on|off`: areas left to explore
 - `/meiomap zoom on|off`: remembered zoom
-- `/meiomap coords on|off`: coordinates
+- `/meiomap coords on|off`: coordinates; `/meiomap tenths on|off`: 42.7 or 43
+- `/meiomap fade on|off`: the map fades while you move (the game's own option)
 - `/meiomap arrow on|off`: waypoint arrow; `/meiomap search on|off`: map search
 - `/meiomap way <x> <y> [zone]`: set a waypoint; `/meiomap way clear`: clear it
 - `/meiomap reset`: everything back to defaults
@@ -50,7 +51,9 @@ full colour) and say on GitHub if anything looks wrong.
 Also new and off for now: `/meiomap dungeons on` shows Blizzard's map of the dungeon you
 are in when you press M, turned to your level, with its bosses and a tick for each kill
 (`/meiomap dungeon <name>` opens any dungeon); `/meiomap entrances on` marks dungeon and
-raid entrances on zone and continent maps. `/meiomap smooth on` makes the mouse wheel zoom
+raid entrances on zone and continent maps. With dungeon maps on, `/meiomap position on` adds
+an arrow where you are, dots for party members and a skull where you killed each boss; it
+shares your spot with your group. `/meiomap smooth on` makes the mouse wheel zoom
 the world map in small, eased steps, keeping the spot under the mouse in place.
 
 ## Install

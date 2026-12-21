@@ -14,7 +14,7 @@ local results, selected = {}, 1
 -- the place each result row shows
 local rowPlace = {}
 
-local function Key(s) return (s or ""):lower():gsub("[^%w]", "") end
+local Key = ns.SearchKey
 
 -- every zone (and city) under Azeroth, by name
 local function Zones()

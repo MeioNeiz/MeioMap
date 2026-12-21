@@ -20,8 +20,10 @@ local function Register()
     local function Checkbox(key)
         local t = toggles[key]
         local variable = "MEIOMAP_" .. key:upper()
+        local default = t.default
+        if default == nil then default = ns.DEFAULTS[key] ~= false end
         local setting = Settings.RegisterProxySetting(category, variable,
-            Settings.VarType.Boolean, t.label, ns.DEFAULTS[key] ~= false,
+            Settings.VarType.Boolean, t.label, default,
             function() return ns.Get(t) and true or false end,
             function(v)
                 if t.set then t.set(v) else ns.db[key] = v end
@@ -43,6 +45,7 @@ local function Register()
     Checkbox("gather")
     Header(layout, "Dungeons", "Maps of dungeons and raids, over the world map.")
     Checkbox("dungeons")
+    Checkbox("position")
     Checkbox("entrances")
     Header(layout, "Waypoints", "Finding a place and walking to it.")
     Checkbox("arrow")
@@ -50,7 +53,9 @@ local function Register()
     Header(layout, "Map", "The world map itself.")
     Checkbox("zoom")
     Checkbox("smooth")
+    Checkbox("fade")
     Checkbox("coords")
+    Checkbox("tenths")
     Settings.RegisterAddOnCategory(category)
 end
 

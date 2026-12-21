@@ -82,6 +82,12 @@ local RUN_GAP = 2 * 3600
 -- wheel zoom: multiple of the fitted size per notch, and the most it goes
 local ZOOM_STEP, ZOOM_MAX = 1.25, 4
 local TICK = "|TInterface\\RaidFrame\\ReadyCheck-Ready:14|t"
+-- your arrow and party dots: on-screen size whatever the zoom, and how often they move
+-- (Locate.lua takes one distance per tick and must switch pins faster than every 0.2 s)
+local ARROW_PX, DOT_PX, POS_TICK = 36, 11, 0.05
+-- boss pins where you killed them; how long a kill may borrow the super-track for a fix
+local PIN_PX, SPOT_FOR = 22, 3
+local PARTY = { "party1", "party2", "party3", "party4" }
 local canaccess = canaccessvalue or function() return true end
 
 -- for the menu; the rest with art are dungeons
@@ -97,9 +103,12 @@ local ALIASES = {
     naxx = 533, zg = 309,
 }
 
-local map, panel, area, art, list, noArt, menuButton
-local tiles, tabs, lines = {}, {}, {}
-local shownID
+local map, panel, area, art, list, noArt, menuButton, arrow
+local tiles, tabs, lines, dots, pins = {}, {}, {}, {}, {}
+local shownID, shownLevel
+-- the one level whose rect holds you, last tick: the page follows only when it changes, so
+-- a tab picked by hand stays until you walk somewhere else
+local lastOnly
 -- zoom (1 = fitted) and the art point at the middle of the view, 0..1 across and down
 local view = { z = 1, x = 0.5, y = 0.5 }
 
@@ -109,7 +118,7 @@ local function Inside()
     if kind ~= "none" and id and ns.DUNGEONS[id] then return id end
 end
 
-local function Key(name) return (name or ""):lower():gsub("[^%w]", "") end
+local Key = ns.SearchKey
 
 -- instance Map IDs, those with art first, then by ID: a name shared by a classic and a
 -- Forever instance (Naxxramas) picks the one with a map
@@ -128,12 +137,17 @@ function ns.FindDungeon(text)
     local key = Key(text)
     if key == "" then return end
     if ALIASES[key] then return ALIASES[key] end
-    local ids = SortedIDs()
-    for _, id in ipairs(ids) do
-        if Key(ns.DUNGEONS[id].name) == key then return id end
+    -- English names, and the client's own where it isn't English (Entrances.lua)
+    local ids, names = SortedIDs(), {}
+    for i, id in ipairs(ids) do
+        local own = ns.DungeonName and ns.DungeonName(id)
+        names[i] = { Key(ns.DUNGEONS[id].name), own and Key(own) or "" }
     end
-    for _, id in ipairs(ids) do
-        if Key(ns.DUNGEONS[id].name):find(key, 1, true) then return id end
+    for i, id in ipairs(ids) do
+        if names[i][1] == key or names[i][2] == key then return id end
+    end
+    for i, id in ipairs(ids) do
+        if names[i][1]:find(key, 1, true) or names[i][2]:find(key, 1, true) then return id end
     end
 end
 
@@ -149,6 +163,69 @@ local function Levels(d)
         end
     end
     return d.parsed
+end
+
+-- "minX minY maxX maxY" per level (world, UnitPosition order), parsed on first use
+local function Rects(d)
+    if not d.rects then return end
+    if not d.parsedRects then
+        d.parsedRects = {}
+        for i, s in ipairs(d.rects) do
+            local r = {}
+            for n in s:gmatch("%S+") do r[#r + 1] = tonumber(n) end
+            d.parsedRects[i] = r
+        end
+    end
+    return d.parsedRects
+end
+
+-- a unit's world x, y in the instance (default the shown one); nil in another one, or when
+-- the client keeps the position from us
+local function UnitWorld(unit, id)
+    local wx, wy, _, instance = UnitPosition(unit)
+    if canaccess(wx) and canaccess(wy) and canaccess(instance) and wx and wy
+        and instance == (id or shownID) then
+        return wx, wy
+    end
+end
+
+-- yours: UnitPosition, else ranging flight masters (Locate.lua) while you're inside
+local function PlayerWorld(rects)
+    local wx, wy = UnitWorld("player")
+    if wx or shownID ~= Inside() then
+        ns.Locate.Stop()
+        return wx, wy
+    end
+    local r = rects[shownLevel] or rects[1]
+    ns.Locate.Step(shownID, (r[1] + r[3]) / 2, (r[2] + r[4]) / 2)
+    return ns.Locate.Get()
+end
+
+-- a world point on a level's art, 0..1 across and down; nil off it. Art x runs along
+-- world -Y, y along -X.
+local function ToArt(rect, wx, wy)
+    if not (rect and wx) then return end
+    local x = (rect[4] - wy) / (rect[4] - rect[2])
+    local y = (rect[3] - wx) / (rect[3] - rect[1])
+    if x >= 0 and x <= 1 and y >= 0 and y <= 1 then return x, y end
+end
+
+-- the level you're on when only one level's rect holds you (floors often overlap)
+local function OnlyLevel(rects, wx, wy)
+    if not wx then return end
+    local only
+    for i, rect in ipairs(rects) do
+        if ToArt(rect, wx, wy) then
+            if only then return end
+            only = i
+        end
+    end
+    return only
+end
+
+local function PositionRects()
+    local d = shownID and ns.PositionOn() and ns.DUNGEONS[shownID]
+    return d and Rects(d)
 end
 
 local function LevelName(mapID, level)
@@ -222,6 +299,12 @@ local function Layout()
     left, view.x = Place(w, ART_W * s, view.x)
     top, view.y = Place(h, ART_H * s, view.y)
     art:SetScale(s)
+    arrow:SetSize(ARROW_PX / s, ARROW_PX / s)
+    for _, dot in ipairs(dots) do
+        dot:SetSize(DOT_PX / s, DOT_PX / s)
+        dot.ring:SetSize((DOT_PX + 3) / s, (DOT_PX + 3) / s)
+    end
+    for _, pin in ipairs(pins) do pin:SetSize(PIN_PX / s, PIN_PX / s) end
     art:ClearAllPoints()
     -- offsets are in the art's own (scaled) units
     art:SetPoint("TOPLEFT", area, "TOPLEFT", left / s, -top / s)
@@ -321,6 +404,72 @@ local function ShowBosses(mapID, roomH)
     list:SetHeight(roomH + 22 + #bosses * LINE_H)
 end
 
+-- where each boss died in your own kills with "Your position" on:
+-- [instance] = { [encounterID] = { world x, world y, level (0: floors overlap there) } }
+local function Spots(mapID)
+    local db = ns.db
+    if type(db.bossSpots) ~= "table" then db.bossSpots = {} end
+    local spots = db.bossSpots[mapID]
+    return type(spots) == "table" and spots or nil
+end
+
+local function PinEnter(pin)
+    GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
+    GameTooltip:SetText(pin.name or "?")
+    if pin.killed then GameTooltip_AddDisabledLine(GameTooltip, "Killed this run") end
+    GameTooltip:Show()
+end
+
+local function Pin(i)
+    local pin = pins[i]
+    if pin then return pin end
+    pin = CreateFrame("Frame", nil, art)
+    pin:SetFrameLevel(art:GetFrameLevel() + 5)
+    pin.skull = pin:CreateTexture(nil, "ARTWORK")
+    pin.skull:SetAllPoints()
+    pin.skull:SetTexture("Interface\\TargetingFrame\\UI-TargetingFrame-Skull")
+    pin.cross = pin:CreateTexture(nil, "OVERLAY")
+    pin.cross:SetAllPoints()
+    pin.cross:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
+    pin:EnableMouse(true)
+    pin:SetScript("OnEnter", PinEnter)
+    pin:SetScript("OnLeave", GameTooltip_Hide)
+    pins[i] = pin
+    return pin
+end
+
+local function PinSize()
+    local s = art:GetScale()
+    for _, pin in ipairs(pins) do pin:SetSize(PIN_PX / s, PIN_PX / s) end
+end
+
+-- your kill spots on the shown level: a skull, crossed out once killed this run
+local function ShowPins(mapID, level)
+    local d = ns.DUNGEONS[mapID]
+    local spots, rects = ns.PositionOn() and Spots(mapID), Rects(d)
+    local n = 0
+    for i, boss in ipairs(d.bosses or {}) do
+        local spot = spots and type(spots[boss[1]]) == "table" and spots[boss[1]]
+        local x, y
+        if spot and rects and (spot[3] == level or spot[3] == 0) then
+            x, y = ToArt(rects[level], spot[1], spot[2])
+        end
+        if x then
+            n = n + 1
+            local pin = Pin(n)
+            pin.name = ("%d  %s"):format(i, BossName(boss))
+            pin.killed = Killed(mapID, boss[1])
+            pin.cross:SetShown(pin.killed)
+            pin.skull:SetDesaturated(pin.killed)
+            pin:ClearAllPoints()
+            pin:SetPoint("CENTER", art, "TOPLEFT", x * ART_W, -y * ART_H)
+            pin:Show()
+        end
+    end
+    for i = n + 1, #pins do pins[i]:Hide() end
+    PinSize()
+end
+
 -- false when a tile is missing: some locales (RU, ES-MX, IT) don't ship the dungeon art
 local function ShowLevel(mapID, level)
     local fids = Levels(ns.DUNGEONS[mapID])[level]
@@ -339,7 +488,63 @@ local function ShowLevel(mapID, level)
         end
     end
     Saved()[mapID] = level
+    shownLevel = level
+    ShowPins(mapID, level)
     return ok
+end
+
+local function Mark(tex, x, y)
+    if not x then
+        tex:Hide()
+        if tex.ring then tex.ring:Hide() end
+        return
+    end
+    tex:ClearAllPoints()
+    tex:SetPoint("CENTER", art, "TOPLEFT", x * ART_W, -y * ART_H)
+    tex:Show()
+    if tex.ring then
+        tex.ring:ClearAllPoints()
+        tex.ring:SetPoint("CENTER", tex)
+        tex.ring:Show()
+    end
+end
+
+local function UpdatePosition()
+    local rects = art and art:IsShown() and PositionRects()
+    if not rects then ns.Locate.Stop() end
+    local rect = rects and rects[shownLevel]
+    local wx, wy
+    if rects then
+        wx, wy = PlayerWorld(rects)
+        local only = OnlyLevel(rects, wx, wy)
+        if only and only ~= lastOnly and only ~= shownLevel then
+            ShowLevel(shownID, only)
+            rect = rects[only]
+        end
+        lastOnly = only
+    end
+    if wx and shownID == Inside() then ns.Share.Send(shownID, wx, wy) end
+    local x, y = ToArt(rect, wx, wy)
+    Mark(arrow, x, y)
+    if x then
+        local facing = GetPlayerFacing and GetPlayerFacing()
+        arrow:SetRotation(canaccess(facing) and facing or 0)
+    end
+    for i, unit in ipairs(PARTY) do
+        local dot = dots[i]
+        x, y = nil, nil
+        if rect and UnitExists(unit) then
+            local ux, uy = UnitWorld(unit)
+            if not ux then ux, uy = ns.Share.Get(unit, shownID) end
+            x, y = ToArt(rect, ux, uy)
+        end
+        if x then
+            local _, class = UnitClass(unit)
+            local c = canaccess(class) and class and RAID_CLASS_COLORS[class]
+            dot:SetVertexColor(c and c.r or 0.6, c and c.g or 0.6, c and c.b or 0.6)
+        end
+        Mark(dot, x, y)
+    end
 end
 
 local function Tab(i)
@@ -414,7 +619,28 @@ local function Build()
         tex:SetPoint("TOPLEFT", col * TILE, -row * TILE)
         tiles[i] = tex
     end
+    -- party dots under your arrow, each on a dark ring so it reads on light art
+    for i = 1, #PARTY do
+        local ring = art:CreateTexture(nil, "OVERLAY", nil, 1)
+        ring:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+        ring:SetVertexColor(0, 0, 0, 0.9)
+        local dot = art:CreateTexture(nil, "OVERLAY", nil, 2)
+        dot:SetTexture("Interface\\CharacterFrame\\TempPortraitAlphaMask")
+        dot.ring = ring
+        Mark(dot)
+        dots[i] = dot
+    end
+    arrow = art:CreateTexture(nil, "OVERLAY", nil, 7)
+    arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
+    arrow:Hide()
     area:SetScript("OnSizeChanged", Layout)
+    local since = 0
+    panel:SetScript("OnUpdate", function(_, elapsed)
+        since = since + elapsed
+        if since < POS_TICK then return end
+        since = 0
+        UpdatePosition()
+    end)
 
     list = CreateFrame("Frame", nil, panel)
     list:SetWidth(LIST_W)
@@ -447,6 +673,7 @@ end
 
 function ns.HideDungeon()
     shownID = nil
+    ns.Locate.Stop()
     if panel then panel:Hide() end
 end
 
@@ -479,13 +706,17 @@ function ns.ShowDungeon(mapID)
     if not levels then
         ShowNoArt(d)
     else
-        local level = room and ROOMS[mapID] and ROOMS[mapID][room] or Saved()[mapID]
+        local rects = PositionRects()
+        lastOnly = rects and OnlyLevel(rects, UnitWorld("player"))
+        local level = room and ROOMS[mapID] and ROOMS[mapID][room] or lastOnly
+            or Saved()[mapID]
         if not (level and levels[level]) then level = 1 end
         ShowTabs(mapID, #levels)
         if not ShowLevel(mapID, level) then ShowNoArt(d) end
     end
     panel:Show()
     Layout()
+    UpdatePosition()
     return true
 end
 
@@ -494,6 +725,7 @@ local function Moved()
     if not (shownID and panel and panel:IsShown()) then return end
     local roomH, room = ShowRoom()
     ShowBosses(shownID, roomH)
+    if art:IsShown() and shownLevel then ShowPins(shownID, shownLevel) end
     local level = room and ROOMS[shownID] and ROOMS[shownID][room]
     local levels = Levels(ns.DUNGEONS[shownID])
     if level and levels and levels[level] and art:IsShown()
@@ -544,6 +776,8 @@ function ns.RefreshDungeon()
     local on = ns.db and ns.db.dungeons or false
     if not on then ns.HideDungeon() end
     if menuButton then menuButton:SetShown(on) end
+    -- "Your position" may just have changed
+    if on and shownID and shownLevel and art:IsShown() then ShowPins(shownID, shownLevel) end
 end
 
 -- M inside a dungeon opens its map: runs after WorldMapMixin:OnShow has set the map, so
@@ -562,6 +796,65 @@ function ns.SetupDungeon(m)
     end)
 end
 
+-- a kill with "Your position" on: where it happened, for the boss's pin. Without
+-- UnitPosition, flight masters are ranged for up to SPOT_FOR s as with the map open
+local capture
+
+local function Record(id, encounterID, wx, wy)
+    local rects = Rects(ns.DUNGEONS[id])
+    if not (rects and wx) then return end
+    local level = OnlyLevel(rects, wx, wy)
+    for _, try in ipairs({ shownID == id and shownLevel or 0, Saved()[id] or 0 }) do
+        if not level and rects[try] and ToArt(rects[try], wx, wy) then level = try end
+    end
+    for _, rect in ipairs(rects) do
+        if not level and ToArt(rect, wx, wy) then level = 0 end
+    end
+    if not level then return end
+    local db = ns.db
+    if type(db.bossSpots) ~= "table" then db.bossSpots = {} end
+    if type(db.bossSpots[id]) ~= "table" then db.bossSpots[id] = {} end
+    db.bossSpots[id][encounterID] = { math.floor(wx + 0.5), math.floor(wy + 0.5), level }
+end
+
+local function CaptureStep()
+    local c = capture
+    if not c then return end
+    if not ns.PositionOn() then
+        capture = nil
+        c.ticker:Cancel()
+        ns.Locate.Stop()
+        return
+    end
+    -- the open map ranges them already
+    local byMap = panel and panel:IsShown() and shownID == c.id and PositionRects() ~= nil
+    if not byMap then
+        local rects = Rects(ns.DUNGEONS[c.id])
+        local r = rects[Saved()[c.id] or 1] or rects[1]
+        ns.Locate.Step(c.id, (r[1] + r[3]) / 2, (r[2] + r[4]) / 2)
+    end
+    local wx, wy = ns.Locate.Get()
+    if not wx and GetTime() < c.ends then return end
+    capture = nil
+    c.ticker:Cancel()
+    if not byMap then ns.Locate.Stop() end
+    if wx then
+        Record(c.id, c.encounter, wx, wy)
+        if shownID == c.id and art:IsShown() and shownLevel then
+            ShowPins(shownID, shownLevel)
+        end
+    end
+end
+
+local function Spot(id, encounterID)
+    if not (ns.PositionOn() and Rects(ns.DUNGEONS[id])) then return end
+    local wx, wy = UnitWorld("player", id)
+    if wx then return Record(id, encounterID, wx, wy) end
+    if capture then return end
+    capture = { id = id, encounter = encounterID, ends = GetTime() + SPOT_FOR }
+    capture.ticker = C_Timer.NewTicker(POS_TICK, CaptureStep)
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:RegisterEvent("ENCOUNTER_END")
@@ -576,6 +869,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         local id = Inside()
         if not (id and canaccess(encounterID) and success == 1) then return end
         Run(id).kills[encounterID] = true
+        Spot(id, encounterID)
         if type(name) == "string" and canaccess(name) and name ~= "" then
             if type(ns.db.bossNames) ~= "table" then ns.db.bossNames = {} end
             ns.db.bossNames[encounterID] = name

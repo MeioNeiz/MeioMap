@@ -1,5 +1,18 @@
 # Meio Map
 
+## 1.5.0
+
+- `/meiomap tenths on|off` and a Settings box: coordinates as 42.7 or 43. New installs start
+  with tenths; an update leaves your setting alone
+- `/meiomap fade on|off` and a Settings box for the game's own "map fades while you move",
+  which its Settings don't show
+- Map search, `/meiomap way` and `/meiomap dungeon` now find names on Russian, Korean and
+  Chinese clients, and accented names on the others
+- Try it (off for now, not yet tested in a real dungeon): with `/meiomap dungeons on`,
+  `/meiomap position on` shows an arrow where you are on classic dungeon and raid maps, dots
+  for party members, and a skull where you killed each boss. It shares your spot with your
+  group while it is on
+
 ## 1.4.0
 
 - Try it (off for now): `/meiomap smooth on` makes the mouse wheel zoom the world map in

@@ -1,7 +1,7 @@
 ## Interface: 16001
 ## Title: MeioMap
 ## Notes: World map extras: a zone's level range, fishing, herb and ore skill and areas left to explore on hover, remembered zoom, coordinates. /meiomap
-## Version: 1.4.0
+## Version: 1.5.0
 ## Author: MeioNeiz
 ## X-Website: https://github.com/MeioNeiz/MeioMap
 ## X-License: MIT
@@ -20,6 +20,8 @@ EntranceData.lua
 MeioMap.lua
 Reveal.lua
 Zoom.lua
+Locate.lua
+Share.lua
 Dungeon.lua
 Entrances.xml
 Entrances.lua
